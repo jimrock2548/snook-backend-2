@@ -7,6 +7,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.15.0",
+    "argon2": "^0.44.0",
     "elysia": "latest"
   },
   "devDependencies": {
