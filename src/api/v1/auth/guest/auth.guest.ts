@@ -4,7 +4,7 @@ import * as argon2 from "argon2";
 const prisma = new PrismaClient();
 
 export const authGuest = new Elysia().group("/api/v1/auth/guest", (app) => {
-  app.get("/", () => "auth guest endpoint");
+  
   app.post(
     "/register",
     async ({ body }) => {
@@ -48,5 +48,8 @@ export const authGuest = new Elysia().group("/api/v1/auth/guest", (app) => {
       },
     }
   );
+
+  
+
   return app;
 });
