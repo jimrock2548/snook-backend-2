@@ -13,3 +13,194 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+
+model User {
+  id                 String           @id @default(uuid())
+  name               String
+  phone              String
+  email              String?          @unique
+  password           String?
+  balance            Float            @default(0)
+  membershipPoints   Int              @default(0)
+  totalPlayedHours   Float            @default(0)
+  queueSessions      QueueSession[]
+  payments           Payment[]
+  promotionUsages    PromotionUsage[]
+  topups             Topup[]
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+}
+
+model Table {
+  id           String         @id @default(uuid())
+  number       Int
+  type         TableType
+  status       TableStatus
+  hourlyRate   Float
+  queueSessions QueueSession[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+}
+
+enum TableType {
+  SNOOKER
+  POOL
+}
+
+enum TableStatus {
+  AVAILABLE
+  IN_USE
+  MAINTENANCE
+}
+
+model QueueSession {
+  id         String        @id @default(uuid())
+  user       User          @relation(fields: [userId], references: [id])
+  userId     String
+  table      Table?        @relation(fields: [tableId], references: [id])
+  tableId    String?
+  gameType   TableType
+  startTime  DateTime?
+  endTime    DateTime?
+  duration   Float?
+  status     QueueStatus
+  totalPrice Float?
+  createdAt  DateTime      @default(now())
+  payments   Payment[]
+}
+
+enum QueueStatus {
+  WAITING
+  PLAYING
+  COMPLETED
+  CANCELLED
+}
+
+model Payment {
+  id             String        @id @default(uuid())
+  user           User          @relation(fields: [userId], references: [id])
+  userId         String
+  queueSession   QueueSession  @relation(fields: [queueSessionId], references: [id])
+  queueSessionId String
+  amount         Float
+  method         PaymentMethod
+  promotion      Promotion?    @relation(fields: [promotionId], references: [id])
+  promotionId    String?
+  status         PaymentStatus
+  referenceCode  String?
+  paidAt         DateTime?
+  confirmedBy    Admin?        @relation(fields: [confirmedById], references: [id])
+  confirmedById  String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  promotionUsages PromotionUsage[]
+}
+
+enum PaymentMethod {
+  CASH
+  WALLET_BALANCE
+  BANK_TRANSFER
+  QR_PAYMENT
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+model Promotion {
+  id            String           @id @default(uuid())
+  name          String
+  description   String
+  condition     String
+  reward        String
+  onlyWallet    Boolean          @default(true)
+  isActive      Boolean          @default(true)
+  promotionUsages PromotionUsage[]
+  payments      Payment[]
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+}
+
+model PromotionUsage {
+  id           String       @id @default(uuid())
+  promotion    Promotion    @relation(fields: [promotionId], references: [id])
+  promotionId  String
+  user         User         @relation(fields: [userId], references: [id])
+  userId       String
+  payment      Payment      @relation(fields: [paymentId], references: [id])
+  paymentId    String
+  appliedAt    DateTime     @default(now())
+}
+
+model Topup {
+  id           String       @id @default(uuid())
+  user         User         @relation(fields: [userId], references: [id])
+  userId       String
+  amount       Float
+  method       TopupMethod
+  status       TopupStatus
+  referenceCode String?
+  confirmedBy  Admin?       @relation(fields: [confirmedById], references: [id])
+  confirmedById String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+}
+
+enum TopupMethod {
+  CASH
+  BANK_TRANSFER
+  QR_CODE
+}
+
+enum TopupStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+model Admin {
+  id        String      @id @default(uuid())
+  name      String
+  username  String      @unique
+  password  String
+  role      AdminRole
+  payments  Payment[]
+  topups    Topup[]
+  logs      Log[]
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+}
+
+enum AdminRole {
+  OWNER
+  STAFF
+}
+
+model Log {
+  id           String       @id @default(uuid())
+  admin        Admin        @relation(fields: [adminId], references: [id])
+  adminId      String
+  actionType   LogActionType
+  targetTable  String
+  targetId     String
+  note         String?
+  createdAt    DateTime     @default(now())
+}
+
+model BlacklistedToken {
+  id         String   @id @default(uuid())
+  token      String   @unique
+  expiredAt  DateTime
+  createdAt  DateTime @default(now())
+}
+
+enum LogActionType {
+  CONFIRM_PAYMENT
+  ASSIGN_TABLE
+  UPDATE_USER
+  TOPUP_CONFIRM
+  OTHER
+}
