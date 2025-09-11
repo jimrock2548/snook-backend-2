@@ -74,5 +74,32 @@ export const authAuthorized = new Elysia()
       }
     );
 
+    app.post("/logout", async ({ headers }) => {
+      const auth = headers.authorization;
+
+      if (!auth) {
+        return { massage: "Token ไม่ถูกต้อง" };
+      }
+
+      const token = auth.split(" ")[1];
+
+      const blacklisted = await prisma.blacklistedToken.findUnique({
+        where: { token },
+      });
+
+      if (blacklisted) {
+        return { massage: "Token ไม่ถูกต้อง" };
+      }
+
+      await prisma.blacklistedToken.create({
+        data: {
+          token,
+          expiredAt: new Date(Date.now() + 1000 * 60 * 60),
+        },
+      });
+    return { message: "ออกจากระบบสำเร็จ" };
+    
+    },);
+
     return app;
   });
