@@ -4,13 +4,14 @@ import jwt from "@elysiajs/jwt";
 import * as argon2 from "argon2";
 import { secrets } from "bun";
 
+
 const prisma = new PrismaClient();
 
 export const authGuest = new Elysia()
   .use(
     jwt({
       name: "jwt",
-      secret: process.env.JWT_SECRET,
+      secret: process.env.JWT_SECRET || "super-secrets",
       exp: "1h",
     })
   )
@@ -18,8 +19,7 @@ export const authGuest = new Elysia()
     app.post(
       "/register",
       async ({ body }) => {
-        const { name, phone, email, password, confirmPassword } = body;
-
+        const { name, phone, email, password, confirmPassword } = body; 
         if (password !== confirmPassword) {
           return { message: "รหัสผ่านไม่ตรงกัน" };
         }
