@@ -2,12 +2,14 @@ import { Elysia } from "elysia";
 
 import { authAuthorized } from "./api/v1/auth/authorized/auth.authorized";
 import { authGuest } from "./api/v1/auth/guest/auth.guest";
+import {tableGuest } from "./api/v1/table/guest/table.guest";
 
 const app = new Elysia()
 
   .get("/", () => "Hello Elysia")
   .use(authAuthorized)
   .use(authGuest)
+  .use(tableGuest)
   .listen(3000);
 
 console.log(

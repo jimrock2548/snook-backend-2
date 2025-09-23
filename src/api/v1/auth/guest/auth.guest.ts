@@ -2,8 +2,6 @@ import { Elysia, t } from "elysia";
 import { PrismaClient } from "@prisma/client";
 import jwt from "@elysiajs/jwt";
 import * as argon2 from "argon2";
-import { secrets } from "bun";
-
 
 const prisma = new PrismaClient();
 

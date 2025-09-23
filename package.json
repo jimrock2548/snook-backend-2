@@ -12,8 +12,14 @@
     "elysia": "latest"
   },
   "devDependencies": {
+    "@types/node": "^24.5.2",
     "bun-types": "latest",
-    "prisma": "^6.15.0"
+    "prisma": "^6.15.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.2"
   },
-  "module": "src/index.js"
+  "module": "src/index.js",
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  }
 }
