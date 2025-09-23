@@ -12,4 +12,9 @@ To start the development server run:
 bun run dev
 ```
 
+## Add New Feature
+to add new feature to server run:
+./shell.batch
+: "name of the feature"
+
 Open http://localhost:3000/ with your browser to see the result.
