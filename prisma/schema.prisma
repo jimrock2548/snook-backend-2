@@ -22,7 +22,7 @@ model User {
   balance          Float            @default(0)
   membershipPoints Int              @default(0)
   totalPlayedHours Float            @default(0)
-  queueSessions    QueueSession[]
+  reservations     Reservation[]
   payments         Payment[]
   promotionUsages  PromotionUsage[]
   topups           Topup[]
@@ -34,9 +34,9 @@ model Table {
   id            String        @id @default(uuid())
   number        Int
   type          TableType
-  status        TableStatus
+  status        TableStatus   // ใช้แค่ ACTIVE/MAINTENANCE
   hourlyRate    Float
-  queueSessions QueueSession[]
+  reservations  Reservation[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 }
@@ -47,42 +47,40 @@ enum TableType {
 }
 
 enum TableStatus {
-  AVAILABLE
-  IN_USE
+  ACTIVE
   MAINTENANCE
 }
 
-model QueueSession {
-  id          String        @id @default(uuid())
-  user        User?         @relation(fields: [userId], references: [id])
-  userId      String?       // optional → รองรับ guest walk-in
-  table       Table?        @relation(fields: [tableId], references: [id])
-  tableId     String?
-  gameType    TableType
-  startTime   DateTime?
-  endTime     DateTime?
-  duration    Float?
-  status      QueueStatus
-  totalPrice  Float?
-  guestName   String?       // เพิ่มเพื่อแสดงชื่อ guest
-  guestPhone  String?       // เพิ่มถ้าต้องการเก็บเบอร์ guest
-  createdAt   DateTime      @default(now())
+model Reservation {
+  id          String              @id @default(uuid())
+  user        User?               @relation(fields: [userId], references: [id])
+  userId      String?
+  table       Table               @relation(fields: [tableId], references: [id])
+  tableId     String
+  startTime   DateTime
+  endTime     DateTime
+  duration    Float               // เก็บชั่วโมง
+  status      ReservationStatus
+  totalPrice  Float
+  guestName   String?
+  guestPhone  String?
+  createdAt   DateTime            @default(now())
   payments    Payment[]
 }
 
-enum QueueStatus {
-  WAITING
-  PLAYING
-  COMPLETED
-  CANCELLED
+enum ReservationStatus {
+  PENDING      // ลูกค้าจอง แต่ยังไม่ยืนยัน
+  CONFIRMED    // ยืนยันแล้ว
+  CANCELLED    // ถูกยกเลิก
+  COMPLETED    // เล่นเสร็จ
 }
 
 model Payment {
   id             String        @id @default(uuid())
   user           User          @relation(fields: [userId], references: [id])
   userId         String
-  queueSession   QueueSession  @relation(fields: [queueSessionId], references: [id])
-  queueSessionId String
+  reservation    Reservation   @relation(fields: [reservationId], references: [id])
+  reservationId  String
   amount         Float
   method         PaymentMethod
   status         PaymentStatus
