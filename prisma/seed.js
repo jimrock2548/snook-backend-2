@@ -1,54 +1,43 @@
-import { PrismaClient } from "@prisma/client";
+import {
+  PrismaClient,
+  TableType,
+  TableStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from "@prisma/client";
+
 const prisma = new PrismaClient();
 
 async function main() {
   console.log("🌱 Start seeding...");
 
-  // ลบข้อมูลเก่า ป้องกัน unique error
+
   await prisma.payment.deleteMany();
-  await prisma.queueSession.deleteMany();
+  await prisma.reservation.deleteMany();
   await prisma.table.deleteMany();
   await prisma.user.deleteMany();
 
+  // ------------------------
   // 1. Users
-  const somchai = await prisma.user.create({
-    data: {
+  // ------------------------
+  const somchai = await prisma.user.upsert({
+    where: { email: "somchai@example.com" },
+    update: {},
+    create: {
       name: "Somchai Jaidee",
       phone: "0891112222",
       email: "somchai@example.com",
-      password: "hashed-password",
+      password: "$argon2id$v=19$m=65536,t=3,p=4$NGgHVn79cBHdP74YPQUfvA$eaib+1pBSnoWSAFWq5DQ44blunl35ogOwHd4tozyqs4",
       balance: 500,
       membershipPoints: 20,
       totalPlayedHours: 12,
     },
   });
 
-  const somsri = await prisma.user.create({
-    data: {
-      name: "Somsri Dee",
-      phone: "0861234567",
-      email: "somsri@example.com",
-      password: "hashed-password",
-      balance: 300,
-      membershipPoints: 10,
-      totalPlayedHours: 8,
-    },
-  });
-
-  const anucha = await prisma.user.create({
-    data: {
-      name: "Anucha Wong",
-      phone: "0812345678",
-      email: "anucha@example.com",
-      password: "hashed-password",
-      balance: 1000,
-      membershipPoints: 35,
-      totalPlayedHours: 25,
-    },
-  });
-
-  const guest = await prisma.user.create({
-    data: {
+  const guest = await prisma.user.upsert({
+    where: { phone: "0800000000" },
+    update: {},
+    create: {
       name: "Guest Player",
       phone: "0800000000",
       email: null,
@@ -56,89 +45,83 @@ async function main() {
     },
   });
 
+  // ------------------------
   // 2. Tables
-  const table1 = await prisma.table.create({
-    data: { number: 1, type: "SNOOKER", status: "MAINTENANCE", hourlyRate: 150 },
-  });
-  const table2 = await prisma.table.create({
-    data: { number: 2, type: "POOL", status: "AVAILABLE", hourlyRate: 120 },
-  });
-  const table3 = await prisma.table.create({
-    data: { number: 3, type: "POOL", status: "IN_USE", hourlyRate: 120 },
-  });
-  const table4 = await prisma.table.create({
-    data: { number: 4, type: "SNOOKER", status: "IN_USE", hourlyRate: 200 },
-  });
-  const table5 = await prisma.table.create({
-    data: { number: 5, type: "POOL", status: "AVAILABLE", hourlyRate: 100 },
+  // ------------------------
+  await prisma.table.createMany({
+    data: [
+      { number: 1, type: TableType.SNOOKER, status: TableStatus.ACTIVE, hourlyRate: 150 },
+      { number: 2, type: TableType.POOL, status: TableStatus.ACTIVE, hourlyRate: 120 },
+      { number: 3, type: TableType.POOL, status: TableStatus.ACTIVE, hourlyRate: 120 },
+      { number: 4, type: TableType.SNOOKER, status: TableStatus.MAINTENANCE, hourlyRate: 150 },
+      { number: 5, type: TableType.SNOOKER, status: TableStatus.ACTIVE, hourlyRate: 200 },
+    ],
+    skipDuplicates: true,
   });
 
-  // helper function
-  async function createCompletedSession(userId, tableId, start, end, price, method) {
-    const session = await prisma.queueSession.create({
-      data: {
-        userId,
-        tableId,
-        gameType: "POOL",
-        startTime: new Date(start),
-        endTime: new Date(end),
-        duration: (new Date(end) - new Date(start)) / (1000 * 60 * 60),
-        status: "COMPLETED",
-        totalPrice: price,
-      },
-    });
 
-    await prisma.payment.create({
-      data: {
-        userId,
-        queueSessionId: session.id,
-        amount: price,
-        method, // ต้องตรงกับ enum PaymentMethod เช่น "CASH" | "QR_PAYMENT" | "BANK_TRANSFER"
-        status: "PAID",
-        paidAt: new Date(end),
-      },
-    });
-  }
 
-  // 3. Completed sessions + payments
-  await createCompletedSession(somchai.id, table1.id, "2025-09-20T14:00:00Z", "2025-09-20T16:00:00Z", 300, "CASH");
-  await createCompletedSession(somchai.id, table2.id, "2025-09-22T15:30:00Z", "2025-09-22T17:00:00Z", 180, "QR_PAYMENT");
+  const tables = await prisma.table.findMany();
 
-  await createCompletedSession(somsri.id, table5.id, "2025-09-18T12:00:00Z", "2025-09-18T13:30:00Z", 150, "CASH");
-  await createCompletedSession(somsri.id, table4.id, "2025-09-21T10:00:00Z", "2025-09-21T12:00:00Z", 400, "BANK_TRANSFER");
+  const table1 = tables.find((t) => t.number === 1);
+  const table2 = tables.find((t) => t.number === 2);
 
-  await createCompletedSession(anucha.id, table1.id, "2025-09-19T09:00:00Z", "2025-09-19T11:30:00Z", 375, "CASH");
-  await createCompletedSession(anucha.id, table2.id, "2025-09-23T19:00:00Z", "2025-09-23T22:00:00Z", 360, "QR_PAYMENT");
-
-  // 4. Active sessions (WAITING / PLAYING)
-  await prisma.queueSession.create({
+  // ------------------------
+  // 3. Reservations + Payments
+  // ------------------------
+  const session1 = await prisma.reservation.create({
     data: {
       userId: somchai.id,
-      tableId: table3.id,
-      gameType: "SNOOKER",
-      startTime: new Date(),
-      status: "PLAYING",
-      totalPrice: 0,
+      tableId: table1.id,
+      startTime: new Date("2025-09-20T14:00:00Z"),
+      endTime: new Date("2025-09-20T16:00:00Z"),
+      duration: 2,
+      status: "COMPLETED",
+      totalPrice: 300,
     },
   });
 
-  await prisma.queueSession.create({
+  await prisma.payment.create({
     data: {
-      userId: somsri.id,
-      tableId: table4.id,
-      gameType: "POOL",
-      startTime: new Date(),
-      status: "WAITING",
-      totalPrice: 0,
+      userId: somchai.id,
+      reservationId: session1.id,
+      amount: 300,
+      method: PaymentMethod.CASH,
+      status: PaymentStatus.PAID,
+      paidAt: new Date("2025-09-20T16:05:00Z"),
     },
   });
 
-  // 5. Guest Session
-  await prisma.queueSession.create({
+  const session2 = await prisma.reservation.create({
+    data: {
+      userId: somchai.id,
+      tableId: table2.id,
+      startTime: new Date("2025-09-22T15:30:00Z"),
+      endTime: new Date("2025-09-22T17:00:00Z"),
+      duration: 1.5,
+      status: "COMPLETED",
+      totalPrice: 180,
+    },
+  });
+
+  await prisma.payment.create({
+    data: {
+      userId: somchai.id,
+      reservationId: session2.id,
+      amount: 180,
+      method: PaymentMethod.QR_PAYMENT,
+      status: PaymentStatus.PAID,
+      paidAt: new Date("2025-09-22T17:05:00Z"),
+    },
+  });
+
+  // ------------------------
+  // 4. Guest Reservation
+  // ------------------------
+  await prisma.reservation.create({
     data: {
       userId: guest.id,
-      tableId: table5.id,
-      gameType: "SNOOKER",
+      tableId: table1.id,
       startTime: new Date("2025-09-23T13:00:00Z"),
       endTime: new Date("2025-09-23T14:00:00Z"),
       duration: 1,
@@ -149,7 +132,7 @@ async function main() {
     },
   });
 
-  console.log("✅ Seeding finished with history + active sessions");
+  console.log("✅ Seeding finished.");
 }
 
 main()
