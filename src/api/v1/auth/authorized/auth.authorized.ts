@@ -74,7 +74,7 @@ export const authAuthorized = new Elysia()
       }
     );
 
-    app.post("/logout", async ({ headers }) => {
+    app.post("/logout", async ({ jwt,headers , status }) => {
       const auth = headers.authorization;
 
       if (!auth) {
@@ -82,6 +82,12 @@ export const authAuthorized = new Elysia()
       }
 
       const token = auth.split(" ")[1];
+
+      const decoded = await jwt.verify(token);
+
+      if (!decoded || !decoded.id || typeof decoded.id !== "string") {
+        return status(401, { message: "Unauthorized" });
+      }
 
       const blacklisted = await prisma.blacklistedToken.findUnique({
         where: { token },

@@ -5,6 +5,7 @@ import { authAuthorized } from "./api/v1/auth/authorized/auth.authorized";
 import { authGuest } from "./api/v1/auth/guest/auth.guest";
 import { tableGuest } from "./api/v1/table/guest/table.guest";
 import { adminGuest } from "./api/v1/admin/guest/admin.guest";
+import { reservationAuthorized } from "./api/v1/reservation/authorized/reservation.authorized";
 
 
 const app = new Elysia()
@@ -16,6 +17,7 @@ const app = new Elysia()
   .use(authAuthorized)
   .use(authGuest)
   .use(tableGuest)
+  .use(reservationAuthorized)
   .listen(3000);
 
 console.log(
