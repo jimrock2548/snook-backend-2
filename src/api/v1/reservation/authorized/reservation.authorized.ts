@@ -218,6 +218,134 @@ export const reservationAuthorized = new Elysia()
       }
     );
 
+    app.get(
+      "/reservations/:id",
+      async ({ jwt, headers, params, status }) => {
+        // 1) Auth
+        const auth = headers.authorization;
+        if (!auth) return status(401, { message: "Unauthorized" });
+
+        const token = auth.split(" ")[1];
+
+        // Blacklist check
+        const blacklisted = await prisma.blacklistedToken.findUnique({
+          where: { token },
+        });
+        if (blacklisted) return status(401, { message: "Unauthorized" });
+
+        const decoded = await jwt.verify(token);
+        if (!decoded || typeof decoded.id !== "string")
+          return status(401, { message: "Unauthorized" });
+
+        // 2) Query reservation (with table + payments)
+        const r = await prisma.reservation.findUnique({
+          where: { id: params.id },
+          include: {
+            table: {
+              select: { id: true, number: true, type: true, hourlyRate: true },
+            },
+            payments: {
+              select: {
+                id: true,
+                amount: true,
+                method: true,
+                status: true,
+                paidAt: true,
+                referenceCode: true,
+              },
+              orderBy: { createdAt: "asc" },
+            },
+          },
+        });
+
+        // 3) Ownership & existence
+        if (!r || r.userId !== decoded.id) {
+          // ซ่อนรายละเอียดหากไม่ใช่เจ้าของ
+          return status(404, { message: "Reservation not found" });
+        }
+
+        // 4) Shape response
+        return status(200, {
+          message: "Reservation detail",
+          data: {
+            id: r.id,
+            status: r.status,
+            startTime: r.startTime?.toISOString() ?? null,
+            endTime: r.endTime?.toISOString() ?? null,
+            duration: r.duration ?? null,
+            totalPrice: r.totalPrice ?? null,
+            table: r.table
+              ? {
+                  id: r.table.id,
+                  number: r.table.number,
+                  type: r.table.type,
+                  hourlyRate: r.table.hourlyRate,
+                }
+              : null,
+            payments: r.payments.map((p) => ({
+              id: p.id,
+              amount: p.amount,
+              method: p.method,
+              status: p.status,
+              paidAt: p.paidAt ? p.paidAt.toISOString() : null,
+              referenceCode: p.referenceCode ?? null,
+            })),
+          },
+        });
+      },
+      {
+        params: t.Object({
+          id: t.String({ format: "uuid" }),
+        }),
+        response: {
+          200: t.Object({
+            message: t.String(),
+            data: t.Object({
+              id: t.String({ format: "uuid" }),
+              status: t.Union([
+                t.Literal("PENDING"),
+                t.Literal("CONFIRMED"),
+                t.Literal("COMPLETED"),
+                t.Literal("CANCELLED"),
+              ]),
+              startTime: t.Nullable(t.String({ format: "date-time" })),
+              endTime: t.Nullable(t.String({ format: "date-time" })),
+              duration: t.Nullable(t.Number()),
+              totalPrice: t.Nullable(t.Number()),
+              table: t.Nullable(
+                t.Object({
+                  id: t.String({ format: "uuid" }),
+                  number: t.Number(),
+                  type: t.Union([t.Literal("SNOOKER"), t.Literal("POOL")]),
+                  hourlyRate: t.Number(),
+                })
+              ),
+              payments: t.Array(
+                t.Object({
+                  id: t.String({ format: "uuid" }),
+                  amount: t.Number(),
+                  method: t.Union([
+                    t.Literal("CASH"),
+                    t.Literal("WALLET_BALANCE"),
+                    t.Literal("BANK_TRANSFER"),
+                    t.Literal("QR_PAYMENT"),
+                  ]),
+                  status: t.Union([
+                    t.Literal("PENDING"),
+                    t.Literal("PAID"),
+                    t.Literal("CANCELLED"),
+                  ]),
+                  paidAt: t.Nullable(t.String({ format: "date-time" })),
+                  referenceCode: t.Nullable(t.String()),
+                })
+              ),
+            }),
+          }),
+          401: t.Object({ message: t.String() }),
+          404: t.Object({ message: t.String() }),
+        },
+      }
+    );
 
     return app;
   });
