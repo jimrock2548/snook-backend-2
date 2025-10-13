@@ -11,7 +11,20 @@ import { reservationAuthorized } from "./api/v1/reservation/authorized/reservati
 
 const app = new Elysia()
   .use(cors()).listen(3001)  
-  .use(swagger())
+  .use(swagger({
+    documentation: {
+      security: [{ bearerAuth: [] }],
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: "http",
+            scheme: "bearer",
+            bearerFormat: "JWT",
+          },
+        },
+      },
+    },
+  }))
   .get("/", () => "Hello Elysia")
   
   .use(adminGuest)
