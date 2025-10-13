@@ -1,5 +1,5 @@
 import { Elysia, t } from "elysia";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient , PaymentStatus} from "@prisma/client";
 import jwt from "@elysiajs/jwt";
 
 const prisma = new PrismaClient();
@@ -105,6 +105,119 @@ export const reservationAuthorized = new Elysia()
         },
       }
     );
+
+
+    app.delete(
+      "/reservations/:id",
+      async ({ jwt, headers, params, status }) => {
+        const auth = headers.authorization;
+        if (!auth) return status(401, { message: "Unauthorized" });
+
+        const token = auth.split(" ")[1];
+
+        // ตรวจ token blacklist
+        const blacklisted = await prisma.blacklistedToken.findUnique({
+          where: { token },
+        });
+        if (blacklisted) return status(401, { message: "Unauthorized" });
+
+        // verify jwt
+        const decoded = await jwt.verify(token);
+        if (!decoded || typeof decoded.id !== "string") {
+          return status(401, { message: "Unauthorized" });
+        }
+
+        // หา reservation
+        const reservation = await prisma.reservation.findUnique({
+          where: { id: params.id },
+          include: {
+            payments: { select: { status: true } },
+          },
+        });
+
+        if (!reservation) return status(404, { message: "Reservation not found" });
+
+        // ต้องเป็นเจ้าของเท่านั้น
+        if (reservation.userId !== decoded.id) {
+          return status(403, { message: "Forbidden" });
+        }
+
+        // ถ้ามีการชำระเงินสำเร็จแล้ว ห้ามยกเลิก (ให้ติดต่อแอดมิน)
+        const hasPaid = reservation.payments.some(
+          (p) => p.status === PaymentStatus.PAID
+        );
+        if (hasPaid) {
+          return status(409, {
+            message: "This reservation has a completed payment. Please contact staff.",
+          });
+        }
+
+        // ไม่ให้ยกเลิกถ้าข้ามเวลาเริ่ม/จบ หรือโดนปิดไปแล้ว
+        const now = new Date();
+        if (
+          reservation.status === "COMPLETED" ||
+          reservation.status === "CANCELLED"
+        ) {
+          return status(409, { message: `Cannot cancel a ${reservation.status.toLowerCase()} reservation.` });
+        }
+        if (reservation.startTime && reservation.startTime <= now) {
+          return status(409, { message: "Cannot cancel after the start time." });
+        }
+
+        // อนุญาตให้ยกเลิกเฉพาะ PENDING/CONFIRMED
+        if (!["PENDING", "CONFIRMED"].includes(reservation.status)) {
+          return status(409, { message: "Reservation is not cancellable." });
+        }
+
+        // อัปเดตเป็น CANCELLED
+        const cancelled = await prisma.reservation.update({
+          where: { id: reservation.id },
+          data: { status: "CANCELLED" },
+          select: {
+            id: true,
+            status: true,
+            startTime: true,
+            endTime: true,
+          },
+        });
+
+        return status(200, {
+          message: "Reservation cancelled",
+          data: {
+            id: cancelled.id,
+            status: cancelled.status,
+            startTime: cancelled.startTime?.toISOString() ?? null,
+            endTime: cancelled.endTime?.toISOString() ?? null,
+          },
+        });
+      },
+      {
+        params: t.Object({
+          id: t.String({ format: "uuid" }),
+        }),
+        response: {
+          200: t.Object({
+            message: t.String(),
+            data: t.Object({
+              id: t.String({ format: "uuid" }),
+              status: t.Union([
+                t.Literal("CANCELLED"),
+                t.Literal("PENDING"),
+                t.Literal("CONFIRMED"),
+                t.Literal("COMPLETED"),
+              ]), // จะคืน "CANCELLED"
+              startTime: t.Nullable(t.String({ format: "date-time" })),
+              endTime: t.Nullable(t.String({ format: "date-time" })),
+            }),
+          }),
+          401: t.Object({ message: t.String() }),
+          403: t.Object({ message: t.String() }),
+          404: t.Object({ message: t.String() }),
+          409: t.Object({ message: t.String() }),
+        },
+      }
+    );
+
 
     return app;
   });
