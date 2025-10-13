@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+import { swagger } from '@elysiajs/swagger'
 import cors from "@elysiajs/cors";
 
 import { authAuthorized } from "./api/v1/auth/authorized/auth.authorized";
@@ -10,7 +11,7 @@ import { reservationAuthorized } from "./api/v1/reservation/authorized/reservati
 
 const app = new Elysia()
   .use(cors()).listen(3001)  
-
+  .use(swagger())
   .get("/", () => "Hello Elysia")
   
   .use(adminGuest)
