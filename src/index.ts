@@ -7,6 +7,7 @@ import { authGuest } from "./api/v1/auth/guest/auth.guest";
 import { tableGuest } from "./api/v1/table/guest/table.guest";
 import { adminGuest } from "./api/v1/admin/guest/admin.guest";
 import { reservationAuthorized } from "./api/v1/reservation/authorized/reservation.authorized";
+import { reservationGuest } from "./api/v1/reservation/guest/reservation.guest";
 
 
 const app = new Elysia()
@@ -32,6 +33,7 @@ const app = new Elysia()
   .use(authGuest)
   .use(tableGuest)
   .use(reservationAuthorized)
+  .use(reservationGuest)
 
 console.log(
   `🦊 Elysia is running at ${app.server?.hostname}:${app.server?.port}`
