@@ -60,9 +60,9 @@ export const authGuest = new Elysia()
     app.post(
       "/login",
       async ({ body, jwt }) => {
-        const { email, password } = body;
+        const { email, password , username} = body;
         const user = await prisma.user.findFirst({ where: { email } });
-
+        const admin = await prisma.admin.findFirst({ where: { username }});
         if (!user || !user.password) {
           return { message: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" };
         }
