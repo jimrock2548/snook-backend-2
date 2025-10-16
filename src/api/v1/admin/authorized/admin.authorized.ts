@@ -297,6 +297,168 @@ export const adminAuthorized = new Elysia()
       }
     );
 
+     app.patch(
+      "/payments/:id/confirm",
+      async ({ params, body, headers, status, adminJwt }) => {
+        // --- Auth ---
+        const auth = headers.authorization;
+        if (!auth) return status(401, { message: "Unauthorized" });
+        const token = auth.split(" ")[1];
+
+        // ตรวจ blacklist (ถ้าใช้อยู่ในโปรเจ็กต์)
+        const blacklisted = await prisma.blacklistedToken.findUnique({ where: { token } });
+        if (blacklisted) return status(401, { message: "Unauthorized" });
+
+        // verify token ด้วย adminJwt
+        const decoded = await adminJwt.verify(token);
+        if (!decoded || (decoded as any).tokenType !== "admin") {
+          return status(403, { message: "Forbidden" });
+        }
+        const adminId = (decoded as any).adminId as string;
+
+        // --- Load Payment ---
+        const { id } = params;
+        const { referenceCode } = body;
+
+        const payment = await prisma.payment.findUnique({
+          where: { id },
+          include: {
+            reservation: { include: { table: true, user: true } },
+            confirmedBy: { select: { id: true, name: true, username: true, role: true } },
+          },
+        });
+        if (!payment) return status(404, { message: "Payment not found" });
+        if (payment.status !== "PENDING") {
+          return status(409, { message: "Only PENDING payment can be confirmed" });
+        }
+
+        // --- Update -> PAID ---
+        const updated = await prisma.payment.update({
+          where: { id: payment.id },
+          data: {
+            status: "PAID",
+            paidAt: new Date(),
+            confirmedById: adminId,
+            referenceCode: referenceCode ?? payment.referenceCode ?? null,
+          },
+          include: {
+            reservation: { include: { table: true, user: true } },
+            confirmedBy: { select: { id: true, name: true, username: true, role: true } },
+          },
+        });
+
+        // --- Response ---
+        return status(200, {
+          message: "Payment confirmed",
+          data: {
+            id: updated.id,
+            status: "PAID" as const, // <- literal แก้ TypeScript error
+            amount: updated.amount,
+            method: updated.method,
+            paidAt: updated.paidAt ? updated.paidAt.toISOString() : null,
+            referenceCode: updated.referenceCode ?? null,
+            confirmedBy: updated.confirmedBy
+              ? {
+                  id: updated.confirmedBy.id,
+                  name: updated.confirmedBy.name,
+                  username: updated.confirmedBy.username,
+                  role: updated.confirmedBy.role,
+                }
+              : null,
+            reservation: {
+              id: updated.reservationId,
+              status: updated.reservation.status,
+              startTime: updated.reservation.startTime
+                ? updated.reservation.startTime.toISOString()
+                : null,
+              endTime: updated.reservation.endTime
+                ? updated.reservation.endTime.toISOString()
+                : null,
+              table: updated.reservation.table
+                ? {
+                    id: updated.reservation.table.id,
+                    number: updated.reservation.table.number,
+                    type: updated.reservation.table.type,
+                  }
+                : null,
+              user: updated.reservation.user
+                ? {
+                    id: updated.reservation.user.id,
+                    name: updated.reservation.user.name,
+                    phone: updated.reservation.user.phone,
+                    email: updated.reservation.user.email ?? null,
+                  }
+                : null,
+            },
+          },
+        });
+      },
+      {
+        params: t.Object({
+          id: t.String({ format: "uuid" }),
+        }),
+        body: t.Object({
+          referenceCode: t.Optional(t.String()),
+        }),
+        response: {
+          200: t.Object({
+            message: t.String(),
+            data: t.Object({
+              id: t.String({ format: "uuid" }),
+              status: t.Literal("PAID"),
+              amount: t.Number(),
+              method: t.Union([
+                t.Literal("CASH"),
+                t.Literal("WALLET_BALANCE"),
+                t.Literal("BANK_TRANSFER"),
+                t.Literal("QR_PAYMENT"),
+              ]),
+              paidAt: t.Nullable(t.String({ format: "date-time" })),
+              referenceCode: t.Nullable(t.String()),
+              confirmedBy: t.Nullable(
+                t.Object({
+                  id: t.String({ format: "uuid" }),
+                  name: t.String(),
+                  username: t.String(),
+                  role: t.Union([t.Literal("OWNER"), t.Literal("STAFF")]),
+                })
+              ),
+              reservation: t.Object({
+                id: t.String({ format: "uuid" }),
+                status: t.Union([
+                  t.Literal("PENDING"),
+                  t.Literal("CONFIRMED"),
+                  t.Literal("COMPLETED"),
+                  t.Literal("CANCELLED"),
+                ]),
+                startTime: t.Nullable(t.String({ format: "date-time" })),
+                endTime: t.Nullable(t.String({ format: "date-time" })),
+                table: t.Nullable(
+                  t.Object({
+                    id: t.String({ format: "uuid" }),
+                    number: t.Number(),
+                    type: t.Union([t.Literal("SNOOKER"), t.Literal("POOL")]),
+                  })
+                ),
+                user: t.Nullable(
+                  t.Object({
+                    id: t.String({ format: "uuid" }),
+                    name: t.String(),
+                    phone: t.String(),
+                    email: t.Nullable(t.String()),
+                  })
+                ),
+              }),
+            }),
+          }),
+          401: t.Object({ message: t.String() }),
+          403: t.Object({ message: t.String() }),
+          404: t.Object({ message: t.String() }),
+          409: t.Object({ message: t.String() }),
+        },
+      }
+    );
+
     return app; 
   } 
 ); 
