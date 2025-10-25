@@ -7,6 +7,7 @@ const prisma = new PrismaClient();
 export const adminAuthorized = new Elysia()
   .use(adminGuard)
   .group("/api/v1/admin/authorized", (app) => {
+    app.get("/whoami", ({ headers }) => ({ ok: true, auth: headers.authorization ?? null }));
     app.get(
       "/reservations",
       async () => {
@@ -342,7 +343,7 @@ export const adminAuthorized = new Elysia()
         },
       }
     );
-
+    ////////////////////////////
     app.patch(
       "/payments/:id/confirm",
       async ({ params, body, headers, status, adminJwt }) => {
@@ -682,5 +683,193 @@ export const adminAuthorized = new Elysia()
         }),
       }
     );
+
+    //////api สร้างการจองให้ guest สำหรับ admin
+    // src/api/v1/admin/authorized/reservations.guest.ts
+  app.post(
+    "/reservations/guest",
+    async ({ headers, adminJwt, body, status }) => {
+      // 1) ตรวจสอบสิทธิ์แอดมินแบบสั้น
+      const auth = headers.authorization;
+      if (!auth) return status(401, { message: "Unauthorized" });
+      const token = auth.split(" ")[1];
+
+      const blacklisted = await prisma.blacklistedToken.findUnique({ where: { token } });
+      if (blacklisted) return status(401, { message: "Unauthorized" });
+
+      const decoded = await adminJwt.verify(token);
+      if (!decoded || (decoded as any).tokenType !== "admin") {
+        return status(403, { message: "Forbidden" });
+      }
+
+      // 2) รับค่าจาก body
+      const {
+        tableId,
+        startTime,       // ISO string
+        duration,        // ชั่วโมง เช่น 0.5, 1, 1.5 ...
+        guestName,
+        guestPhone,
+        createPayment,   // true/false
+        method           // "CASH" | "BANK_TRANSFER" | "QR_PAYMENT"
+      } = body as {
+        tableId: string;
+        startTime: string;
+        duration: number;
+        guestName?: string;
+        guestPhone?: string;
+        createPayment?: boolean;
+        method?: "CASH" | "BANK_TRANSFER" | "QR_PAYMENT";
+      };
+
+      // 3) ตรวจโต๊ะ
+      const table = await prisma.table.findUnique({
+        where: { id: tableId },
+        select: { id: true, number: true, type: true, status: true, hourlyRate: true }
+      });
+      if (!table) return status(404, { message: "Table not found" });
+      if (table.status !== "ACTIVE") {
+        return status(409, { message: "Table is not ACTIVE" });
+      }
+
+      // 4) ตรวจเวลา
+      const start = new Date(startTime);
+      if (isNaN(start.getTime())) return status(400, { message: "Invalid startTime" });
+      if (duration <= 0) return status(400, { message: "Invalid duration" });
+      const end = new Date(start.getTime() + duration * 60 * 60 * 1000);
+
+      // 5) กันช่วงเวลาชนกับจองอื่น (สถานะที่ยังมีผล)
+      const conflict = await prisma.reservation.findFirst({
+        where: {
+          tableId: table.id,
+          status: { in: ["PENDING", "CONFIRMED"] },
+          startTime: { lt: end },
+          endTime: { gt: start }
+        },
+        select: { id: true }
+      });
+      if (conflict) return status(409, { message: "Time conflict on this table" });
+
+      // 6) คำนวณราคาแบบง่าย
+      const totalPrice = (table.hourlyRate ?? 0) * duration;
+
+      // 7) ถ้าจะสร้างบิล ต้องมี method และต้องตั้งค่า GUEST_USER_ID
+      const GUEST_USER_ID = process.env.GUEST_USER_ID;
+      if (createPayment && !method) {
+        return status(400, { message: "Payment method is required when createPayment = true" });
+      }
+      if (createPayment && !GUEST_USER_ID) {
+        return status(500, { message: "Server not configured: GUEST_USER_ID is missing" });
+      }
+
+      // 8) ทำงานใน transaction
+      const result = await prisma.$transaction(async (tx) => {
+        // 8.1) สร้าง Reservation (แอดมินยืนยันให้เลย)
+        const reservation = await tx.reservation.create({
+          data: {
+            tableId: table.id,
+            startTime: start,
+            endTime: end,
+            duration,
+            status: "CONFIRMED",
+            totalPrice,
+            guestName: guestName ?? null,
+            guestPhone: guestPhone ?? null
+          },
+          include: {
+            table: { select: { id: true, number: true, type: true } }
+          }
+        });
+
+        // 8.2) สร้าง Payment (ออปชั่น)
+        let payment:
+          | {
+              id: string;
+              status: "PENDING" | "PAID" | "CANCELLED";
+              amount: number;
+              method: "CASH" | "BANK_TRANSFER" | "QR_PAYMENT" | "WALLET_BALANCE";
+            }
+          | undefined;
+
+        if (createPayment && method) {
+          // ใช้ "บัญชี guest กลาง" ถ้าไม่มี user เจ้าของ
+          const ownerUserId = reservation.userId ?? GUEST_USER_ID!;
+          // กันเคส ENV ชี้ไป id ที่ไม่มีจริง (ลดโอกาส FK error)
+          const exists = await tx.user.findUnique({ where: { id: ownerUserId }, select: { id: true } });
+          if (!exists) {
+            throw new Error("GUEST_USER_ID is not found in User table");
+          }
+
+          // ใช้ **scalar FK** ล้วน (userId, reservationId) เพื่อลดปัญหา nested relation
+          const p = await tx.payment.create({
+            data: {
+              reservationId: reservation.id,
+              userId: ownerUserId,
+              amount: totalPrice,
+              method,
+              status: "PENDING"
+            }
+          });
+
+          payment = {
+            id: p.id,
+            status: p.status,
+            amount: p.amount,
+            method: p.method
+          };
+        }
+
+        return { reservation, payment };
+      });
+
+      // 9) ตอบแบบกระชับ (เอาเฉพาะที่จำเป็น)
+      // - ถ้าไม่มี payment จะ "ไม่ส่ง key payment" ออกไปเลย
+      const base = {
+        message: "Guest reservation created",
+        reservation: {
+          id: result.reservation.id,
+          status: "CONFIRMED" as const,
+          startTime: result.reservation.startTime.toISOString(),
+          endTime: result.reservation.endTime?.toISOString() ?? null,
+          table: {
+            id: result.reservation.table!.id,
+            number: result.reservation.table!.number,
+            type: result.reservation.table!.type // "SNOOKER" | "POOL"
+          },
+          totalPrice: result.reservation.totalPrice ?? 0
+        }
+      };
+
+      if (result.payment) {
+        // แคบ method ตอนตอบ (ตัด WALLET_BALANCE ออก เพราะ guest ไม่ใช้)
+        const methodOut = result.payment.method as "CASH" | "BANK_TRANSFER" | "QR_PAYMENT";
+        return status(201, {
+          ...base,
+          payment: {
+            id: result.payment.id,
+            status: result.payment.status,
+            amount: result.payment.amount,
+            method: methodOut
+          }
+        });
+      }
+
+      return status(201, base);
+    },
+    {
+      // validate แค่ฝั่ง body แบบพอใช้
+      body: t.Object({
+        tableId: t.String({ format: "uuid" }),
+        startTime: t.String({ format: "date-time" }),
+        duration: t.Number({ minimum: 0.5 }),
+        guestName: t.Optional(t.String()),
+        guestPhone: t.Optional(t.String()),
+        createPayment: t.Optional(t.Boolean()),
+        method: t.Optional(t.Union([t.Literal("CASH"), t.Literal("BANK_TRANSFER"), t.Literal("QR_PAYMENT")]))
+      }),
+      // response ไม่ประกาศละเอียด เพื่อลด type noise ให้มือใหม่อ่านง่าย
+    }
+  );
+
+
     return app;
   });

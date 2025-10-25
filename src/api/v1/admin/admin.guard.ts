@@ -12,31 +12,26 @@ export const adminGuard = new Elysia()
       exp: "2h",
     })
   )
-  .derive(async ({ adminJwt, headers, set }) => {
+  .onBeforeHandle(async ({ adminJwt, headers, set }) => {
     const auth = headers.authorization;
     if (!auth) {
       set.status = 401;
-      throw new Error("Unauthorized");
+      return { message: "Unauthorized" };
     }
-    const token = auth.split(" ")[1];
 
+    const token = auth.split(" ")[1];
     const blacklisted = await prisma.blacklistedToken.findUnique({ where: { token } });
     if (blacklisted) {
       set.status = 401;
-      throw new Error("Unauthorized");
+      return { message: "Unauthorized" };
     }
 
     const decoded = await adminJwt.verify(token);
-    if (!decoded || decoded.tokenType !== "admin") {
+    if (!decoded || (decoded as any).tokenType !== "admin") {
       set.status = 403;
-      throw new Error("Forbidden");
+      return { message: "Forbidden" };
     }
 
-    // ถ้าจะจำกัดเฉพาะ OWNER:
-    // if (decoded.role !== "OWNER") { set.status = 403; throw new Error("Forbidden"); }
-
-    return {
-      adminToken: token,
-      adminDecoded: decoded as { adminId: string; role: "OWNER" | "STAFF"; tokenType: "admin" },
-    };
+    // ✅ ถึงตรงนี้ถือว่าเข้าได้
+    // คุณจะใส่ return เฉย ๆ เพื่อให้ผ่านไป route ได้เลยก็พอ
   });
