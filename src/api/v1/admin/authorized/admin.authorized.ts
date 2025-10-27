@@ -176,210 +176,112 @@ export const adminAuthorized = new Elysia()
     );
     //PATCH สถานะของการจอง PENDING เป็น CONFIRMED ไรงี้
     app.patch(
-      "/reservations/:id/status",
-      async ({ adminJwt , headers , params ,  body , status }) => {
-         //auth
-        const auth = headers.authorization
-        if(!auth) return status(400 , { message : "Unauthorized 401"})
-        
-        const token = auth.split(" ")[1];
-        
-        const decoded = await adminJwt.verify(token);
-
-        if(
-        !decoded ||
-        (decoded as any).tokenType !== "admin" || typeof (decoded as any).adminId !== "string"){
-          return status(400 , { message : "Unauthorized 401"})
-        }
-
-
-        const { id } = params;
-        const nextStatus = body.status as
-          | "PENDING"
-          | "CONFIRMED"
-          | "COMPLETED"
-          | "CANCELLED";
-
-        // โหลดรายการ (รอบแรก) เอาพอใช้ตรวจ logic
-        const r = await prisma.reservation.findUnique({
-          where: { id },
-          include: {
-            payments: { select: { status: true } },
-          },
-        });
-        if (!r) return status(404, { message: "Reservation not found" });
-
-        const cur = r.status as
-          | "PENDING"
-          | "CONFIRMED"
-          | "COMPLETED"
-          | "CANCELLED";
-        const changing = nextStatus !== cur;
-
-        // ตรวจ transition เฉพาะตอนจะเปลี่ยน
-        if (changing) {
-          const allowed: Record<typeof cur, Array<typeof nextStatus>> = {
-            PENDING: ["CONFIRMED", "CANCELLED"],
-            CONFIRMED: ["COMPLETED", "CANCELLED"],
-            COMPLETED: [],
-            CANCELLED: [],
-          };
-          if (!allowed[cur]?.includes(nextStatus)) {
-            return status(409, {
-              message: `Illegal status transition: ${cur} → ${nextStatus}`,
-            });
-          }
-
-          // ถ้าจะ CONFIRMED → ต้องไม่ชนคิวโต๊ะอื่นที่ PENDING/CONFIRMED
-          if (nextStatus === "CONFIRMED") {
-            if (!r.tableId || !r.startTime || !r.endTime) {
-              return status(400, {
-                message: "Reservation missing table/time to confirm",
-              });
-            }
-            const conflict = await prisma.reservation.findFirst({
-              where: {
-                id: { not: r.id },
-                tableId: r.tableId,
-                status: { in: ["PENDING", "CONFIRMED"] },
-                startTime: { lt: r.endTime },
-                endTime: { gt: r.startTime },
-              },
-              select: { id: true },
-            });
-            if (conflict) {
-              return status(409, { message: "Time conflict on this table" });
-            }
-          }
-
-          // ถ้าจะ COMPLETED → ต้องมี payment = PAID อย่างน้อย 1
-          if (nextStatus === "COMPLETED") {
-            const hasPaid = r.payments.some((p) => p.status === "PAID");
-            if (!hasPaid)
-              return status(409, {
-                message: "Cannot complete without a PAID payment",
-              });
-          }
-
-          // ผ่านหมด → อัปเดตสถานะ (ถ้าไม่เปลี่ยนจะข้ามบล็อคนี้)
-          await prisma.reservation.update({
-            where: { id: r.id },
-            data: { status: nextStatus },
-          });
-        }
-
-        // ดึงข้อมูล "ครั้งเดียวท้ายสุด" เพื่อส่งกลับ (shape เดียวเสมอ)
-        const full = await prisma.reservation.findUnique({
-          where: { id },
-          include: {
-            table: { select: { id: true, number: true, type: true } },
-            payments: {
-              select: {
-                id: true,
-                amount: true,
-                status: true,
-                method: true,
-                paidAt: true,
-                referenceCode: true,
-              },
-              orderBy: { createdAt: "desc" },
-              take: 1,
-            },
-          },
-        });
-        if (!full) return status(404, { message: "Reservation not found" });
-
-        return status(200, {
-          message: changing ? "Reservation status updated" : "No change",
-          data: {
-            id: full.id,
-            status: full.status,
-            startTime: full.startTime ? full.startTime.toISOString() : null,
-            endTime: full.endTime ? full.endTime.toISOString() : null,
-            duration: full.duration ?? null,
-            totalPrice: full.totalPrice ?? null,
-            table: full.table
-              ? {
-                  id: full.table.id,
-                  number: full.table.number,
-                  type: full.table.type,
-                }
-              : null,
-            lastPayment: full.payments[0]
-              ? {
-                  id: full.payments[0].id,
-                  amount: full.payments[0].amount,
-                  status: full.payments[0].status,
-                  method: full.payments[0].method,
-                  paidAt: full.payments[0].paidAt
-                    ? full.payments[0].paidAt.toISOString()
-                    : null,
-                  referenceCode: full.payments[0].referenceCode ?? null,
-                }
-              : null,
-          },
-        });
-      },
-      {
-        params: t.Object({ id: t.String({ format: "uuid" }) }),
-        body: t.Object({
-          status: t.Union([
-            t.Literal("PENDING"),
-            t.Literal("CONFIRMED"),
-            t.Literal("COMPLETED"),
-            t.Literal("CANCELLED"),
-          ]),
-        }),
-        response: {
-          200: t.Object({
-            message: t.String(),
-            data: t.Object({
-              id: t.String({ format: "uuid" }),
-              status: t.Union([
-                t.Literal("PENDING"),
-                t.Literal("CONFIRMED"),
-                t.Literal("COMPLETED"),
-                t.Literal("CANCELLED"),
-              ]),
-              startTime: t.Nullable(t.String({ format: "date-time" })),
-              endTime: t.Nullable(t.String({ format: "date-time" })),
-              duration: t.Nullable(t.Number()),
-              totalPrice: t.Nullable(t.Number()),
-              table: t.Nullable(
-                t.Object({
-                  id: t.String({ format: "uuid" }),
-                  number: t.Number(),
-                  type: t.Union([t.Literal("SNOOKER"), t.Literal("POOL")]),
-                })
-              ),
-              lastPayment: t.Nullable(
-                t.Object({
-                  id: t.String({ format: "uuid" }),
-                  amount: t.Number(),
-                  status: t.Union([
-                    t.Literal("PENDING"),
-                    t.Literal("PAID"),
-                    t.Literal("CANCELLED"),
-                  ]),
-                  method: t.Union([
-                    t.Literal("CASH"),
-                    t.Literal("WALLET_BALANCE"),
-                    t.Literal("BANK_TRANSFER"),
-                    t.Literal("QR_PAYMENT"),
-                  ]),
-                  paidAt: t.Nullable(t.String({ format: "date-time" })),
-                  referenceCode: t.Nullable(t.String()),
-                })
-              ),
-            }),
-          }),
-          400: t.Object({ message: t.String() }),
-          404: t.Object({ message: t.String() }),
-          409: t.Object({ message: t.String() }),
-        },
+    "/reservations/:id/status",
+    async ({ adminJwt, headers, params, body, status }) => {
+      // --- auth สั้น ๆ ---
+      const token = headers.authorization?.split(" ")[1];
+      const decoded = await adminJwt.verify(token ?? "").catch(() => null);
+      if (!token || !decoded || (decoded as any).tokenType !== "admin") {
+        return status(401, { message: "Unauthorized" });
       }
-    );
 
+      const nextStatus = body.status as "PENDING" | "CONFIRMED" | "COMPLETED" | "CANCELLED";
+
+      // โหลดรายการพอใช้ตรวจ logic
+      const r = await prisma.reservation.findUnique({
+        where: { id: params.id },
+        include: { payments: { select: { status: true } } },
+      });
+      if (!r) return status(404, { message: "Reservation not found" });
+
+      const cur = r.status as typeof nextStatus;
+      if (nextStatus === cur) {
+        return status(200, { message: "No change", data: { id: r.id, status: cur } });
+      }
+
+      // ตรวจ transition ง่าย ๆ
+      const allowed: Record<typeof cur, Array<typeof nextStatus>> = {
+        PENDING: ["CONFIRMED", "CANCELLED"],
+        CONFIRMED: ["COMPLETED", "CANCELLED"],
+        COMPLETED: [],
+        CANCELLED: [],
+      };
+      if (!allowed[cur]?.includes(nextStatus)) {
+        return status(409, { message: `Illegal status transition: ${cur} → ${nextStatus}` });
+      }
+
+      // ถ้าจะ CONFIRMED → กันชนเวลา
+      if (nextStatus === "CONFIRMED") {
+        if (!r.tableId || !r.startTime || !r.endTime) {
+          return status(400, { message: "Reservation missing table/time to confirm" });
+        }
+        const conflict = await prisma.reservation.findFirst({
+          where: {
+            id: { not: r.id },
+            tableId: r.tableId,
+            status: { in: ["PENDING", "CONFIRMED"] },
+            startTime: { lt: r.endTime },
+            endTime: { gt: r.startTime },
+          },
+          select: { id: true },
+        });
+        if (conflict) return status(409, { message: "Time conflict on this table" });
+      }
+
+      // ถ้าจะ COMPLETED → ต้องมี payment = PAID
+      if (nextStatus === "COMPLETED") {
+        const hasPaid = r.payments.some((p) => p.status === "PAID");
+        if (!hasPaid) return status(409, { message: "Cannot complete without a PAID payment" });
+      }
+
+      // อัปเดตสถานะ + (ถ้า COMPLETED) บวกชั่วโมงให้ user แบบ atomic
+      let addedHours = 0;
+      await prisma.$transaction(async (tx) => {
+        // ถ้าต้องการบวกชั่วโมงตอน CONFIRMED ให้เปลี่ยนเงื่อนไขบรรทัดนี้เป็น (nextStatus === "CONFIRMED")
+        if (nextStatus === "COMPLETED" && r.userId) {
+          const rawHours =
+            r.duration ??
+            (r.startTime && r.endTime
+              ? (r.endTime.getTime() - r.startTime.getTime()) / (1000 * 60 * 60)
+              : 0);
+          addedHours = Math.max(0, Number(rawHours) || 0);
+
+          if (addedHours > 0) {
+            await tx.user.update({
+              where: { id: r.userId },
+              data: { totalPlayedHours: { increment: addedHours } },
+            });
+          }
+        }
+
+        await tx.reservation.update({
+          where: { id: r.id },
+          data: { status: nextStatus },
+        });
+      });
+
+      // ตอบแบบสั้น ๆ มือใหม่อ่านง่าย
+      return status(200, {
+        message: "Reservation status updated",
+        data: {
+          id: r.id,
+          status: nextStatus,
+          addedHours, // ชั่วโมงที่บวกให้ user (0 ถ้าไม่บวก/ไม่มี user)
+        },
+      });
+    },
+    {
+      params: t.Object({ id: t.String({ format: "uuid" }) }),
+      body: t.Object({
+        status: t.Union([
+          t.Literal("PENDING"),
+          t.Literal("CONFIRMED"),
+          t.Literal("COMPLETED"),
+          t.Literal("CANCELLED"),
+        ]),
+      }),
+    }
+    );
     //////api สร้างการจองให้ guest สำหรับ admin
     app.post(
       "/reservations/guest",
@@ -565,7 +467,5 @@ export const adminAuthorized = new Elysia()
         // response ไม่ประกาศละเอียด เพื่อลด type noise ให้มือใหม่อ่านง่าย
       }
     );
-
-
     return app;
   });
