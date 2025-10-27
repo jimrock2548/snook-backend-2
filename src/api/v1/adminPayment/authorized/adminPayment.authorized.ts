@@ -340,7 +340,226 @@ export const adminPaymentAuthorized = new Elysia()
         }),
       }
     );
-    
+    //GET payment เฉพาะ ID
+    app.get(
+      "/payments/:id",
+      // handler หลัก
+      async ({ params, status , headers ,adminJwt}) => {
+        const auth = headers.authorization;
+        if (!auth) return status(401, { message: "Unauthorized" });
+        const token = auth.split(" ")[1];
+
+        // verify token ด้วย adminJwt
+        const decoded = await adminJwt.verify(token);
+        if (!decoded || (decoded as any).tokenType !== "admin") {
+          return status(403, { message: "Forbidden" });
+        }
+
+        const { id } = params;
+
+        const payment = await prisma.payment.findUnique({
+          where: { id },
+          include: {
+            // ผู้ชำระ
+            user: { select: { id: true, name: true, phone: true, email: true } },
+            // แอดมินที่ยืนยัน
+            confirmedBy: {
+              select: { id: true, name: true, username: true, role: true },
+            },
+            // การจองที่ผูกกับบิลนี้ + โต๊ะ + ผู้จอง (ถ้ามี)
+            reservation: {
+              select: {
+                id: true,
+                status: true,
+                startTime: true,
+                endTime: true,
+                duration: true,
+                totalPrice: true,
+                table: { select: { id: true, number: true, type: true } },
+                user: { select: { id: true, name: true, phone: true, email: true } },
+                guestName: true,
+                guestPhone: true,
+              },
+            },
+            // การใช้โปร (ถ้ามี)
+            promotionUsages: {
+              select: {
+                id: true,
+                appliedAt: true,
+                promotion: { select: { id: true, name: true } },
+              },
+              orderBy: { appliedAt: "desc" },
+            },
+          },
+        });
+
+        if (!payment) return status(404, { message: "Payment not found" });
+
+        return status(200, {
+          message: "Payment detail",
+          data: {
+            id: payment.id,
+            status: payment.status, // "PENDING" | "PAID" | "CANCELLED"
+            amount: payment.amount,
+            method: payment.method, // "CASH" | "WALLET_BALANCE" | "BANK_TRANSFER" | "QR_PAYMENT"
+            referenceCode: payment.referenceCode ?? null,
+            createdAt: payment.createdAt.toISOString(),
+            paidAt: payment.paidAt ? payment.paidAt.toISOString() : null,
+
+            user: payment.user
+              ? {
+                  id: payment.user.id,
+                  name: payment.user.name,
+                  phone: payment.user.phone ?? null,
+                  email: payment.user.email ?? null,
+                }
+              : null,
+
+            confirmedBy: payment.confirmedBy
+              ? {
+                  id: payment.confirmedBy.id,
+                  name: payment.confirmedBy.name,
+                  username: payment.confirmedBy.username,
+                  role: payment.confirmedBy.role, // "OWNER" | "STAFF"
+                }
+              : null,
+
+            reservation: payment.reservation
+              ? {
+                  id: payment.reservation.id,
+                  status: payment.reservation.status,
+                  startTime: payment.reservation.startTime
+                    ? payment.reservation.startTime.toISOString()
+                    : null,
+                  endTime: payment.reservation.endTime
+                    ? payment.reservation.endTime.toISOString()
+                    : null,
+                  duration: payment.reservation.duration ?? null,
+                  totalPrice: payment.reservation.totalPrice ?? null,
+                  table: payment.reservation.table
+                    ? {
+                        id: payment.reservation.table.id,
+                        number: payment.reservation.table.number,
+                        type: payment.reservation.table.type, // "SNOOKER" | "POOL"
+                      }
+                    : null,
+                  // เผื่อกรณี guest
+                  user: payment.reservation.user
+                    ? {
+                        id: payment.reservation.user.id,
+                        name: payment.reservation.user.name,
+                        phone: payment.reservation.user.phone ?? null,
+                        email: payment.reservation.user.email ?? null,
+                      }
+                    : payment.reservation.guestName
+                    ? {
+                        id: null,
+                        name: payment.reservation.guestName,
+                        phone: payment.reservation.guestPhone ?? null,
+                        email: null,
+                      }
+                    : null,
+                }
+              : null,
+
+            promotions:
+              payment.promotionUsages.length > 0
+                ? payment.promotionUsages.map((u) => ({
+                    id: u.id,
+                    appliedAt: u.appliedAt.toISOString(),
+                    promotion: { id: u.promotion.id, name: u.promotion.name },
+                  }))
+                : [],
+          },
+        });
+      },
+      {
+        params: t.Object({ id: t.String({ format: "uuid" }) }),
+        response: {
+          200: t.Object({
+            message: t.String(),
+            data: t.Object({
+              id: t.String({ format: "uuid" }),
+              status: t.Union([
+                t.Literal("PENDING"),
+                t.Literal("PAID"),
+                t.Literal("CANCELLED"),
+              ]),
+              amount: t.Number(),
+              method: t.Union([
+                t.Literal("CASH"),
+                t.Literal("WALLET_BALANCE"),
+                t.Literal("BANK_TRANSFER"),
+                t.Literal("QR_PAYMENT"),
+              ]),
+              referenceCode: t.Nullable(t.String()),
+              createdAt: t.String({ format: "date-time" }),
+              paidAt: t.Nullable(t.String({ format: "date-time" })),
+              user: t.Nullable(
+                t.Object({
+                  id: t.String({ format: "uuid" }),
+                  name: t.String(),
+                  phone: t.Nullable(t.String()),
+                  email: t.Nullable(t.String()),
+                })
+              ),
+              confirmedBy: t.Nullable(
+                t.Object({
+                  id: t.String({ format: "uuid" }),
+                  name: t.String(),
+                  username: t.String(),
+                  role: t.Union([t.Literal("OWNER"), t.Literal("STAFF")]),
+                })
+              ),
+              reservation: t.Nullable(
+                t.Object({
+                  id: t.String({ format: "uuid" }),
+                  status: t.Union([
+                    t.Literal("PENDING"),
+                    t.Literal("CONFIRMED"),
+                    t.Literal("COMPLETED"),
+                    t.Literal("CANCELLED"),
+                  ]),
+                  startTime: t.Nullable(t.String({ format: "date-time" })),
+                  endTime: t.Nullable(t.String({ format: "date-time" })),
+                  duration: t.Nullable(t.Number()),
+                  totalPrice: t.Nullable(t.Number()),
+                  table: t.Nullable(
+                    t.Object({
+                      id: t.String({ format: "uuid" }),
+                      number: t.Number(),
+                      type: t.Union([t.Literal("SNOOKER"), t.Literal("POOL")]),
+                    })
+                  ),
+                  user: t.Nullable(
+                    t.Object({
+                      id: t.Nullable(t.String({ format: "uuid" })),
+                      name: t.String(),
+                      phone: t.Nullable(t.String()),
+                      email: t.Nullable(t.String()),
+                    })
+                  ),
+                })
+              ),
+              promotions: t.Array(
+                t.Object({
+                  id: t.String({ format: "uuid" }),
+                  appliedAt: t.String({ format: "date-time" }),
+                  promotion: t.Object({
+                    id: t.String({ format: "uuid" }),
+                    name: t.String(),
+                  }),
+                })
+              ),
+            }),
+          }),
+          401: t.Object({ message: t.String() }),
+          403: t.Object({ message: t.String() }),
+          404: t.Object({ message: t.String() }),
+        },
+      }
+    );
+
     return app; 
   } 
 ); 
