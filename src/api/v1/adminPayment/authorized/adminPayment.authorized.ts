@@ -14,7 +14,7 @@ export const adminPaymentAuthorized = new Elysia()
 .group( 
   "/api/v1/adminPayment/authorized", 
   (app) =>{
-    //PATCH เพื่อ Confirm payment สำหรับ Admin
+    //PATCH เพื่อ Confirm reservationpayment สำหรับ Admin
      app.patch(
       "/payments/:id/confirm",
       async ({ params, body, headers, status, adminJwt }) => {
@@ -559,6 +559,88 @@ export const adminPaymentAuthorized = new Elysia()
         },
       }
     );
+    //PATCH เพื่อ Confirm การเติมเงิน TOPUP
+     app.patch(
+      "/topups/:id/confirm",
+      async ({ params, headers, adminJwt, set }) => {
+
+        const auth = headers.authorization;
+        const token = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
+        if (!token) {
+          set.status = 401;
+          return { message: "Unauthorized" };
+        }
+        const decoded = await adminJwt.verify(token).catch(() => null);
+        if (
+          !decoded ||
+          (decoded as any).tokenType !== "admin" ||
+          typeof (decoded as any).adminId !== "string"
+        ) {
+          set.status = 403;
+          return { message: "Forbidden" };
+        }
+        const adminId = (decoded as any).adminId as string;
+
+        // --- โหลดท็อปอัป ---
+        const topup = await prisma.topup.findUnique({
+          where: { id: params.id },
+          select: { id: true, userId: true, amount: true, method: true, status: true },
+        });
+        if (!topup) {
+          set.status = 404;
+          return { message: "Topup not found" };
+        }
+
+        // อนุญาตเฉพาะ CASH
+        if (topup.method !== "CASH") {
+          set.status = 409;
+          return { message: "Only CASH topups can be confirmed here (use slip check for BANK_TRANSFER/QR_CODE)" };
+        }
+
+        // ต้องอยู่สถานะ PENDING
+        if (topup.status !== "PENDING") {
+          set.status = 409;
+          return { message: "Only PENDING topups can be confirmed" };
+        }
+
+        // --- ยืนยัน + บวก balance แบบ atomic ---
+        const result = await prisma.$transaction(async (tx) => {
+          // บวกเงินเข้ากระเป๋า
+          const u = await tx.user.update({
+            where: { id: topup.userId },
+            data: { balance: { increment: topup.amount } },
+            select: { id: true, balance: true },
+          });
+
+          // อัปเดตสถานะ topup
+          const t = await tx.topup.update({
+            where: { id: topup.id },
+            data: {
+              status: "COMPLETED",
+              confirmedById: adminId,
+            },
+            select: { id: true, amount: true, method: true, status: true },
+          });
+
+          return { updatedTopup: t, user: u };
+        });
+
+        return {
+          message: "Topup confirmed (CASH)",
+          data: {
+            id: result.updatedTopup.id,
+            status: result.updatedTopup.status, // COMPLETED
+            amount: result.updatedTopup.amount,
+            method: result.updatedTopup.method, // CASH
+            user: { id: result.user.id, balance: result.user.balance },
+          },
+        };
+      },
+      {
+        params: t.Object({ id: t.String({ format: "uuid" }) }),
+      }
+    );
+
 
     return app; 
   } 
