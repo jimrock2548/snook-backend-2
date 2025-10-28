@@ -12,18 +12,10 @@ export const promotionAuthorized = new Elysia()
     })
   )
   .group("/api/v1/promotion/authorized", (app) => {
+    
     app.post(
       "/apply",
-      async ({ body, set, headers, jwt, status }) => {
-        const auth = headers.authorization;
-        if (!auth) return status(401, { message: "Unauthorized" });
-        const token = auth.split(" ")[1];
-
-        const decoded = await jwt.verify(token);
-        if (!decoded || typeof decoded.id !== "string") {
-          return status(401, { message: "Unauthorized" });
-        }
-
+      async ({ body, set }) => {
         const { reservationId, method } = body as {
           reservationId: string;
           method?: "WALLET_BALANCE" | "CASH" | "BANK_TRANSFER" | "QR_PAYMENT";
