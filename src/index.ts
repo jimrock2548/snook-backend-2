@@ -12,6 +12,8 @@ import { reservationGuest } from "./api/v1/reservation/guest/reservation.guest";
 import { paymentAuthorized } from "./api/v1/payment/authorized/payment.authorized";
 import { adminPaymentAuthorized } from "./api/v1/adminPayment/authorized/adminPayment.authorized";
 import { topupAuthorized } from "./api/v1/topup/authorized/topup.authorized";
+import { adminPromotionAuthorized } from "./api/v1/adminPromotion/authorized/adminPromotion.authorized";
+
 const app = new Elysia()
   .use(cors()).listen(3001)  
   .use(swagger({
@@ -39,6 +41,7 @@ const app = new Elysia()
   .use(reservationGuest)
   .use(paymentAuthorized)
   .use(topupAuthorized)
+  .use(adminPromotionAuthorized)
 
 
 console.log(

@@ -21,7 +21,7 @@ export const paymentAuthorized = new Elysia()
         if (!auth) return status(401, { message: "Unauthorized" });
         const token = auth.split(" ")[1];
 
-        // (ไม่ใช้ blacklist ในตัวอย่างนี้ ถ้ามีก็เพิ่มได้)
+
         const decoded = await jwt.verify(token);
         if (!decoded || typeof decoded.id !== "string") {
           return status(401, { message: "Unauthorized" });
@@ -264,5 +264,6 @@ export const paymentAuthorized = new Elysia()
       return { message: "My payments", data };
     });
 
+    
     return app;
   });
