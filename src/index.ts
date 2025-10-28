@@ -14,7 +14,7 @@ import { adminPaymentAuthorized } from "./api/v1/adminPayment/authorized/adminPa
 import { topupAuthorized } from "./api/v1/topup/authorized/topup.authorized";
 import { adminPromotionAuthorized } from "./api/v1/adminPromotion/authorized/adminPromotion.authorized";
 import { promotionGuest } from "./api/v1/promotion/guest/promotion.guest";
-
+import { promotionAuthorized } from "./api/v1/promotion/authorized/promotion.authorized";
 const app = new Elysia()
   .use(cors()).listen(3001)  
   .use(swagger({
@@ -44,6 +44,7 @@ const app = new Elysia()
   .use(topupAuthorized)
   .use(adminPromotionAuthorized)
   .use(promotionGuest)
+  .use(promotionAuthorized)
 
 console.log(
   `🦊 Elysia is running at ${app.server?.hostname}:${app.server?.port}`
