@@ -189,8 +189,5 @@ export const authAuthorized = new Elysia()
       }
     );
 
-    
-
-
     return app;
   });

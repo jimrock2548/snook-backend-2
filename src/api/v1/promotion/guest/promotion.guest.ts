@@ -5,7 +5,7 @@ const prisma = new PrismaClient();
 export const promotionGuest = new Elysia().group( 
   "/api/v1/promotion/guest", 
   (app) =>{
-
+    //GET All promotion ที่ Active 
     app.get(
     "/",
     async () => {
@@ -44,7 +44,6 @@ export const promotionGuest = new Elysia().group(
       }),
     }
   );
-
 
     return app; 
   } 

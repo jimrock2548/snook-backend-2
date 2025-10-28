@@ -4,17 +4,15 @@ import jwt from "@elysiajs/jwt";
 
 const prisma = new PrismaClient();
 export const adminPromotionAuthorized = new Elysia()
-.use(
+  .use(
     jwt({
       name: "adminJwt",
       secret: process.env.ADMIN_JWT_SECRET || "super-admin-secret",
       exp: "2h",
     })
   )
-.group( 
-  "/api/v1/adminPromotion/authorized", 
-  (app) =>{
-
+  .group("/api/v1/adminPromotion/authorized", (app) => {
+    //POST create or edit Promotion
     app.post(
       "/create",
       async ({ adminJwt, headers, body, status }) => {
@@ -106,7 +104,55 @@ export const adminPromotionAuthorized = new Elysia()
         },
       }
     );
+    //GET ALL promotion ACTIVE/INACTIVE
+    app.get(
+      "/",
+      async ({ headers, adminJwt, set }) => {
+        const auth = headers.authorization;
+        if (!auth) {
+          set.status = 401;
+          return { message: "Unauthorized", data: [] };
+        }
+        const token = auth.split(" ")[1];
 
-    return app; 
-  } 
-); 
+        const decoded = await adminJwt.verify(token);
+        if (!decoded || (decoded as any).tokenType !== "admin") {
+          set.status = 403;
+          return { message: "Forbidden", data: [] };
+        }
+
+        const promotions = await prisma.promotion.findMany({
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            condition: true,
+            reward: true,
+            onlyWallet: true,
+          },
+        });
+
+        return {
+          message: "ALL promotions",
+          data: promotions,
+        };
+      },
+      {
+        response: t.Object({
+          message: t.String(),
+          data: t.Array(
+            t.Object({
+              id: t.String({ format: "uuid" }),
+              name: t.String(),
+              description: t.String(),
+              condition: t.String(),
+              reward: t.String(),
+              onlyWallet: t.Boolean(),
+            })
+          ),
+        }),
+      }
+    );
+    return app;
+  });

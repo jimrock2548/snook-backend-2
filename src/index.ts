@@ -13,6 +13,7 @@ import { paymentAuthorized } from "./api/v1/payment/authorized/payment.authorize
 import { adminPaymentAuthorized } from "./api/v1/adminPayment/authorized/adminPayment.authorized";
 import { topupAuthorized } from "./api/v1/topup/authorized/topup.authorized";
 import { adminPromotionAuthorized } from "./api/v1/adminPromotion/authorized/adminPromotion.authorized";
+import { promotionGuest } from "./api/v1/promotion/guest/promotion.guest";
 
 const app = new Elysia()
   .use(cors()).listen(3001)  
@@ -42,7 +43,7 @@ const app = new Elysia()
   .use(paymentAuthorized)
   .use(topupAuthorized)
   .use(adminPromotionAuthorized)
-
+  .use(promotionGuest)
 
 console.log(
   `🦊 Elysia is running at ${app.server?.hostname}:${app.server?.port}`
