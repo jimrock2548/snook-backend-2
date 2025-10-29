@@ -154,5 +154,6 @@ export const adminPromotionAuthorized = new Elysia()
         }),
       }
     );
+    
     return app;
   });
