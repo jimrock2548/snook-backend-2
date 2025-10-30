@@ -1,0 +1,13 @@
+services:
+  backend:
+    build: .
+    ports:
+      - "${PORT}:3001"
+    environment:
+      DATABASE_URL: "${DATABASE_URL}"
+      JWT_SECRET: "${JWT_SECRET}"
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET}"
+      GUEST_USER_ID: "${GUEST_USER_ID}"
+      SLIPOK_BRANCH_ID: "${SLIPOK_BRANCH_ID}"
+      SLIPOK_API_KEY: "${SLIPOK_API_KEY}"
+      NODE_ENV: "${NODE_ENV}"

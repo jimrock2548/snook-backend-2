@@ -1,0 +1,17 @@
+# dependencies
+node_modules
+
+# VCS
+.git
+.gitignore
+
+# env / secrets
+.env
+
+# OS/editor
+.DS_Store
+*.log
+
+# Bun cache
+bun.lockb
+
