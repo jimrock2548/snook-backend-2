@@ -19,6 +19,6 @@ COPY --from=builder /app/src ./src
 COPY --from=builder /app/prisma ./prisma
 
 ENV NODE_ENV=production
-EXPOSE 3001
+EXPOSE 3000
 
 CMD ["sh", "-c", "bunx prisma migrate deploy && bun run src/index.ts"]

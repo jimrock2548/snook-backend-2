@@ -18,7 +18,7 @@ import { promotionAuthorized } from "./api/v1/promotion/authorized/promotion.aut
 import { adminTableAuthorized } from "./api/v1/adminTable/authorized/adminTable.authorized";
 
 const app = new Elysia()
-  .use(cors()).listen(3001)  
+  .use(cors()).listen(3000)  
   .use(swagger({
     documentation: {
       security: [{ bearerAuth: [] }],
