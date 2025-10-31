@@ -5,7 +5,7 @@ import jwt from "@elysiajs/jwt";
 const prisma = new PrismaClient();
 
 export const adminAuthorized = new Elysia()
-   .use(
+  .use(
     jwt({
       name: "adminJwt",
       secret: process.env.ADMIN_JWT_SECRET || "super-admin-secret",
@@ -16,22 +16,24 @@ export const adminAuthorized = new Elysia()
     //GET การจองทั้งหมด
     app.get(
       "/reservations",
-      async ({ adminJwt , headers , body , status}) => {
+      async ({ adminJwt, headers, body, status }) => {
         //auth
-        const auth = headers.authorization
-        if(!auth) return status(401 , { message : "Unauthorized 1"})
-        
+        const auth = headers.authorization;
+        if (!auth) return status(401, { message: "Unauthorized 1" });
+
         const token = auth.split(" ")[1];
-        
+
         const decoded = await adminJwt.verify(token);
 
-        if(
-        !decoded ||
-        (decoded as any).tokenType !== "admin" || typeof (decoded as any).adminId !== "string"){
-          return status(401 , { message : "Unauthorized 2"})
+        if (
+          !decoded ||
+          (decoded as any).tokenType !== "admin" ||
+          typeof (decoded as any).adminId !== "string"
+        ) {
+          return status(401, { message: "Unauthorized 2" });
         }
- 
-        /// main 
+
+        /// main
         const reservations = await prisma.reservation.findMany({
           include: {
             table: {
@@ -176,139 +178,157 @@ export const adminAuthorized = new Elysia()
     );
     //PATCH สถานะของการจอง PENDING เป็น CONFIRMED ไรงี้
     app.patch(
-    "/reservations/:id/status",
-    async ({ adminJwt, headers, params, body, status }) => {
-      // --- auth สั้น ๆ ---
-      const token = headers.authorization?.split(" ")[1];
-      const decoded = await adminJwt.verify(token ?? "").catch(() => null);
-      if (!token || !decoded || (decoded as any).tokenType !== "admin") {
-        return status(401, { message: "Unauthorized" });
-      }
-
-      const nextStatus = body.status as "PENDING" | "CONFIRMED" | "COMPLETED" | "CANCELLED";
-
-      // โหลดรายการพอใช้ตรวจ logic
-      const r = await prisma.reservation.findUnique({
-        where: { id: params.id },
-        include: { payments: { select: { status: true } } },
-      });
-      if (!r) return status(404, { message: "Reservation not found" });
-
-      const cur = r.status as typeof nextStatus;
-      if (nextStatus === cur) {
-        return status(200, { message: "No change", data: { id: r.id, status: cur } });
-      }
-
-      // ตรวจ transition ง่าย ๆ
-      const allowed: Record<typeof cur, Array<typeof nextStatus>> = {
-        PENDING: ["CONFIRMED", "CANCELLED"],
-        CONFIRMED: ["COMPLETED", "CANCELLED"],
-        COMPLETED: [],
-        CANCELLED: [],
-      };
-      if (!allowed[cur]?.includes(nextStatus)) {
-        return status(409, { message: `Illegal status transition: ${cur} → ${nextStatus}` });
-      }
-
-      // ถ้าจะ CONFIRMED → กันชนเวลา
-      if (nextStatus === "CONFIRMED") {
-        if (!r.tableId || !r.startTime || !r.endTime) {
-          return status(400, { message: "Reservation missing table/time to confirm" });
+      "/reservations/:id/status",
+      async ({ adminJwt, headers, params, body, status }) => {
+        // --- auth สั้น ๆ ---
+        const token = headers.authorization?.split(" ")[1];
+        const decoded = await adminJwt.verify(token ?? "").catch(() => null);
+        if (!token || !decoded || (decoded as any).tokenType !== "admin") {
+          return status(401, { message: "Unauthorized" });
         }
-        const conflict = await prisma.reservation.findFirst({
-          where: {
-            id: { not: r.id },
-            tableId: r.tableId,
-            status: { in: ["PENDING", "CONFIRMED"] },
-            startTime: { lt: r.endTime },
-            endTime: { gt: r.startTime },
-          },
-          select: { id: true },
+
+        const nextStatus = body.status as
+          | "PENDING"
+          | "CONFIRMED"
+          | "COMPLETED"
+          | "CANCELLED";
+
+        // โหลดรายการพอใช้ตรวจ logic
+        const r = await prisma.reservation.findUnique({
+          where: { id: params.id },
+          include: { payments: { select: { status: true } } },
         });
-        if (conflict) return status(409, { message: "Time conflict on this table" });
-      }
+        if (!r) return status(404, { message: "Reservation not found" });
 
-      // ถ้าจะ COMPLETED → ต้องมี payment = PAID
-      if (nextStatus === "COMPLETED") {
-        const hasPaid = r.payments.some((p) => p.status === "PAID");
-        if (!hasPaid) return status(409, { message: "Cannot complete without a PAID payment" });
-      }
+        const cur = r.status as typeof nextStatus;
+        if (nextStatus === cur) {
+          return status(200, {
+            message: "No change",
+            data: { id: r.id, status: cur },
+          });
+        }
 
-      // อัปเดตสถานะ + (ถ้า COMPLETED) บวกชั่วโมงให้ user แบบ atomic
-      let addedHours = 0;
-      await prisma.$transaction(async (tx) => {
-        // ถ้าต้องการบวกชั่วโมงตอน CONFIRMED ให้เปลี่ยนเงื่อนไขบรรทัดนี้เป็น (nextStatus === "CONFIRMED")
-        if (nextStatus === "COMPLETED" && r.userId) {
-          const rawHours =
-            r.duration ??
-            (r.startTime && r.endTime
-              ? (r.endTime.getTime() - r.startTime.getTime()) / (1000 * 60 * 60)
-              : 0);
-          addedHours = Math.max(0, Number(rawHours) || 0);
+        // ตรวจ transition ง่าย ๆ
+        const allowed: Record<typeof cur, Array<typeof nextStatus>> = {
+          PENDING: ["CONFIRMED", "CANCELLED"],
+          CONFIRMED: ["COMPLETED", "CANCELLED"],
+          COMPLETED: [],
+          CANCELLED: [],
+        };
+        if (!allowed[cur]?.includes(nextStatus)) {
+          return status(409, {
+            message: `Illegal status transition: ${cur} → ${nextStatus}`,
+          });
+        }
 
-          if (addedHours > 0) {
-            await tx.user.update({
-              where: { id: r.userId },
-              data: { totalPlayedHours: { increment: addedHours } },
+        // ถ้าจะ CONFIRMED → กันชนเวลา
+        if (nextStatus === "CONFIRMED") {
+          if (!r.tableId || !r.startTime || !r.endTime) {
+            return status(400, {
+              message: "Reservation missing table/time to confirm",
             });
           }
+          const conflict = await prisma.reservation.findFirst({
+            where: {
+              id: { not: r.id },
+              tableId: r.tableId,
+              status: { in: ["PENDING", "CONFIRMED"] },
+              startTime: { lt: r.endTime },
+              endTime: { gt: r.startTime },
+            },
+            select: { id: true },
+          });
+          if (conflict)
+            return status(409, { message: "Time conflict on this table" });
         }
 
-        await tx.reservation.update({
-          where: { id: r.id },
-          data: { status: nextStatus },
-        });
-      });
+        // ถ้าจะ COMPLETED → ต้องมี payment = PAID
+        if (nextStatus === "COMPLETED") {
+          const hasPaid = r.payments.some((p) => p.status === "PAID");
+          if (!hasPaid)
+            return status(409, {
+              message: "Cannot complete without a PAID payment",
+            });
+        }
 
-      // ตอบแบบสั้น ๆ มือใหม่อ่านง่าย
-      return status(200, {
-        message: "Reservation status updated",
-        data: {
-          id: r.id,
-          status: nextStatus,
-          addedHours, // ชั่วโมงที่บวกให้ user (0 ถ้าไม่บวก/ไม่มี user)
-        },
-      });
-    },
-    {
-      params: t.Object({ id: t.String({ format: "uuid" }) }),
-      body: t.Object({
-        status: t.Union([
-          t.Literal("PENDING"),
-          t.Literal("CONFIRMED"),
-          t.Literal("COMPLETED"),
-          t.Literal("CANCELLED"),
-        ]),
-      }),
-    }
+        // อัปเดตสถานะ + (ถ้า COMPLETED) บวกชั่วโมงให้ user แบบ atomic
+        let addedHours = 0;
+        await prisma.$transaction(async (tx) => {
+          // ถ้าต้องการบวกชั่วโมงตอน CONFIRMED ให้เปลี่ยนเงื่อนไขบรรทัดนี้เป็น (nextStatus === "CONFIRMED")
+          if (nextStatus === "COMPLETED" && r.userId) {
+            const rawHours =
+              r.duration ??
+              (r.startTime && r.endTime
+                ? (r.endTime.getTime() - r.startTime.getTime()) /
+                  (1000 * 60 * 60)
+                : 0);
+            addedHours = Math.max(0, Number(rawHours) || 0);
+
+            if (addedHours > 0) {
+              await tx.user.update({
+                where: { id: r.userId },
+                data: { totalPlayedHours: { increment: addedHours } },
+              });
+            }
+          }
+
+          await tx.reservation.update({
+            where: { id: r.id },
+            data: { status: nextStatus },
+          });
+        });
+
+        // ตอบแบบสั้น ๆ มือใหม่อ่านง่าย
+        return status(200, {
+          message: "Reservation status updated",
+          data: {
+            id: r.id,
+            status: nextStatus,
+            addedHours, // ชั่วโมงที่บวกให้ user (0 ถ้าไม่บวก/ไม่มี user)
+          },
+        });
+      },
+      {
+        params: t.Object({ id: t.String({ format: "uuid" }) }),
+        body: t.Object({
+          status: t.Union([
+            t.Literal("PENDING"),
+            t.Literal("CONFIRMED"),
+            t.Literal("COMPLETED"),
+            t.Literal("CANCELLED"),
+          ]),
+        }),
+      }
     );
     //////api สร้างการจองให้ guest สำหรับ admin
     app.post(
       "/reservations/guest",
       async ({ headers, adminJwt, body, status }) => {
         // 1) ตรวจสอบสิทธิ์แอดมินแบบสั้น
-        const auth = headers.authorization
-          if(!auth) return status(401 , { message : "Unauthorized 1"})
-          
-          const token = auth.split(" ")[1];
-          
-          const decoded = await adminJwt.verify(token);
+        const auth = headers.authorization;
+        if (!auth) return status(401, { message: "Unauthorized 1" });
 
-          if(
+        const token = auth.split(" ")[1];
+
+        const decoded = await adminJwt.verify(token);
+
+        if (
           !decoded ||
-          (decoded as any).tokenType !== "admin" || typeof (decoded as any).adminId !== "string"){
-            return status(401 , { message : "Unauthorized 2"})
-          }
+          (decoded as any).tokenType !== "admin" ||
+          typeof (decoded as any).adminId !== "string"
+        ) {
+          return status(401, { message: "Unauthorized 2" });
+        }
 
         // 2) รับค่าจาก body
         const {
           tableId,
-          startTime,       // ISO string
-          duration,        // ชั่วโมง เช่น 0.5, 1, 1.5 ...
+          startTime, // ISO string
+          duration, // ชั่วโมง เช่น 0.5, 1, 1.5 ...
           guestName,
           guestPhone,
-          createPayment,   // true/false
-          method           // "CASH" | "BANK_TRANSFER" | "QR_PAYMENT"
+          createPayment, // true/false
+          method, // "CASH" | "BANK_TRANSFER" | "QR_PAYMENT"
         } = body as {
           tableId: string;
           startTime: string;
@@ -322,7 +342,13 @@ export const adminAuthorized = new Elysia()
         // 3) ตรวจโต๊ะ
         const table = await prisma.table.findUnique({
           where: { id: tableId },
-          select: { id: true, number: true, type: true, status: true, hourlyRate: true }
+          select: {
+            id: true,
+            number: true,
+            type: true,
+            status: true,
+            hourlyRate: true,
+          },
         });
         if (!table) return status(404, { message: "Table not found" });
         if (table.status !== "ACTIVE") {
@@ -331,7 +357,8 @@ export const adminAuthorized = new Elysia()
 
         // 4) ตรวจเวลา
         const start = new Date(startTime);
-        if (isNaN(start.getTime())) return status(400, { message: "Invalid startTime" });
+        if (isNaN(start.getTime()))
+          return status(400, { message: "Invalid startTime" });
         if (duration <= 0) return status(400, { message: "Invalid duration" });
         const end = new Date(start.getTime() + duration * 60 * 60 * 1000);
 
@@ -341,11 +368,12 @@ export const adminAuthorized = new Elysia()
             tableId: table.id,
             status: { in: ["PENDING", "CONFIRMED"] },
             startTime: { lt: end },
-            endTime: { gt: start }
+            endTime: { gt: start },
           },
-          select: { id: true }
+          select: { id: true },
         });
-        if (conflict) return status(409, { message: "Time conflict on this table" });
+        if (conflict)
+          return status(409, { message: "Time conflict on this table" });
 
         // 6) คำนวณราคาแบบง่าย
         const totalPrice = (table.hourlyRate ?? 0) * duration;
@@ -353,10 +381,14 @@ export const adminAuthorized = new Elysia()
         // 7) ถ้าจะสร้างบิล ต้องมี method และต้องตั้งค่า GUEST_USER_ID
         const GUEST_USER_ID = process.env.GUEST_USER_ID;
         if (createPayment && !method) {
-          return status(400, { message: "Payment method is required when createPayment = true" });
+          return status(400, {
+            message: "Payment method is required when createPayment = true",
+          });
         }
         if (createPayment && !GUEST_USER_ID) {
-          return status(500, { message: "Server not configured: GUEST_USER_ID is missing" });
+          return status(500, {
+            message: "Server not configured: GUEST_USER_ID is missing",
+          });
         }
 
         // 8) ทำงานใน transaction
@@ -371,11 +403,11 @@ export const adminAuthorized = new Elysia()
               status: "CONFIRMED",
               totalPrice,
               guestName: guestName ?? null,
-              guestPhone: guestPhone ?? null
+              guestPhone: guestPhone ?? null,
             },
             include: {
-              table: { select: { id: true, number: true, type: true } }
-            }
+              table: { select: { id: true, number: true, type: true } },
+            },
           });
 
           // 8.2) สร้าง Payment (ออปชั่น)
@@ -384,7 +416,11 @@ export const adminAuthorized = new Elysia()
                 id: string;
                 status: "PENDING" | "PAID" | "CANCELLED";
                 amount: number;
-                method: "CASH" | "BANK_TRANSFER" | "QR_PAYMENT" | "WALLET_BALANCE";
+                method:
+                  | "CASH"
+                  | "BANK_TRANSFER"
+                  | "QR_PAYMENT"
+                  | "WALLET_BALANCE";
               }
             | undefined;
 
@@ -392,7 +428,10 @@ export const adminAuthorized = new Elysia()
             // ใช้ "บัญชี guest กลาง" ถ้าไม่มี user เจ้าของ
             const ownerUserId = reservation.userId ?? GUEST_USER_ID!;
             // กันเคส ENV ชี้ไป id ที่ไม่มีจริง (ลดโอกาส FK error)
-            const exists = await tx.user.findUnique({ where: { id: ownerUserId }, select: { id: true } });
+            const exists = await tx.user.findUnique({
+              where: { id: ownerUserId },
+              select: { id: true },
+            });
             if (!exists) {
               throw new Error("GUEST_USER_ID is not found in User table");
             }
@@ -404,15 +443,15 @@ export const adminAuthorized = new Elysia()
                 userId: ownerUserId,
                 amount: totalPrice,
                 method,
-                status: "PENDING"
-              }
+                status: "PENDING",
+              },
             });
 
             payment = {
               id: p.id,
               status: p.status,
               amount: p.amount,
-              method: p.method
+              method: p.method,
             };
           }
 
@@ -431,23 +470,26 @@ export const adminAuthorized = new Elysia()
             table: {
               id: result.reservation.table!.id,
               number: result.reservation.table!.number,
-              type: result.reservation.table!.type // "SNOOKER" | "POOL"
+              type: result.reservation.table!.type, // "SNOOKER" | "POOL"
             },
-            totalPrice: result.reservation.totalPrice ?? 0
-          }
+            totalPrice: result.reservation.totalPrice ?? 0,
+          },
         };
 
         if (result.payment) {
           // แคบ method ตอนตอบ (ตัด WALLET_BALANCE ออก เพราะ guest ไม่ใช้)
-          const methodOut = result.payment.method as "CASH" | "BANK_TRANSFER" | "QR_PAYMENT";
+          const methodOut = result.payment.method as
+            | "CASH"
+            | "BANK_TRANSFER"
+            | "QR_PAYMENT";
           return status(201, {
             ...base,
             payment: {
               id: result.payment.id,
               status: result.payment.status,
               amount: result.payment.amount,
-              method: methodOut
-            }
+              method: methodOut,
+            },
           });
         }
 
@@ -462,10 +504,88 @@ export const adminAuthorized = new Elysia()
           guestName: t.Optional(t.String()),
           guestPhone: t.Optional(t.String()),
           createPayment: t.Optional(t.Boolean()),
-          method: t.Optional(t.Union([t.Literal("CASH"), t.Literal("BANK_TRANSFER"), t.Literal("QR_PAYMENT")]))
+          method: t.Optional(
+            t.Union([
+              t.Literal("CASH"),
+              t.Literal("BANK_TRANSFER"),
+              t.Literal("QR_PAYMENT"),
+            ])
+          ),
         }),
         // response ไม่ประกาศละเอียด เพื่อลด type noise ให้มือใหม่อ่านง่าย
       }
     );
+
+    app.delete(
+      "/reservations/:id",
+      async ({ adminJwt, headers, params, set }) => {
+        // --- auth ---
+        const auth = headers.authorization;
+        if (!auth) {
+          set.status = 401;
+          return { ok: false, message: "Unauthorized" };
+        }
+        const token = auth.split(" ")[1];
+        const decoded = await adminJwt.verify(token).catch(() => null);
+        if (!decoded || (decoded as any).tokenType !== "admin") {
+          set.status = 403;
+          return { ok: false, message: "Forbidden" };
+        }
+
+        // --- load reservation ---
+        const { id } = params;
+        const r = await prisma.reservation.findUnique({
+          where: { id },
+          include: { payments: true },
+        });
+        if (!r) {
+          set.status = 404;
+          return { ok: false, message: "Not found" };
+        }
+
+     
+        await prisma.$transaction(async (tx) => {
+        
+         const payments = await tx.payment.findMany({
+            where: { reservationId: id },
+            select: { id: true },
+          });
+ 
+          const paymentIds = payments.map((p) => p.id);
+          if (paymentIds.length > 0) {
+            await tx.promotionUsage.deleteMany({
+              where: { paymentId: { in: paymentIds } },
+            });
+          }
+
+          await tx.payment.deleteMany({
+            where: { reservationId: id },
+          });
+
+          await tx.reservation.delete({
+            where: { id },
+          });
+        });
+
+        return { ok: true, message: "Deleted", id };
+      },
+      {
+        params: t.Object({ id: t.String({ format: "uuid" }) }),
+        response: t.Union([
+          // success branch
+          t.Object({
+            ok: t.Literal(true),
+            message: t.String(),
+            id: t.String({ format: "uuid" }),
+          }),
+          // error branch
+          t.Object({
+            ok: t.Literal(false),
+            message: t.String(),
+          }),
+        ]),
+      }
+    );
+
     return app;
   });
